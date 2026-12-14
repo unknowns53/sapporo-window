@@ -1,5 +1,5 @@
-﻿# 札幌の夕日の窓：今の天気の絵を描き出して壁紙にする。タスク スケジューラから5分ごとに呼ばれ、
-# 画面の並びが変わったときか、前に描いてから14分たったときだけ描き直す
+﻿# 札幌の夕日の窓：現在の天気に合わせた絵を描画して壁紙に設定する。タスク スケジューラから5分ごとに呼ばれ、
+# 画面構成が変わったとき、または前回の描画から14分以上たったときだけ再描画する
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $log = Join-Path $here 'last-run.log'
@@ -9,8 +9,8 @@ function Note([string]$s) { $lines.Add(('{0:yyyy-MM-dd HH:mm:ss} {1}' -f (Get-Da
 $failed = $false; $skipped = $false
 
 try {
-  # 並びが前と同じで、描いてから間もなければ何もしない（記録も残さない）。5分ごとに呼ばれるので、
-  # ここまでは C# の組み立てをせず、すぐ読める画面の一覧だけで見比べる
+  # 画面構成が前回と同じで描画から間もなければ何もしない（ログも書かない）。5分ごとに呼ばれるため、
+  # この判定は C# のコンパイルを伴わない画面一覧だけで行う
   Add-Type -AssemblyName System.Windows.Forms
   $sig = (([Windows.Forms.Screen]::AllScreens | ForEach-Object { '{0}:{1}' -f $_.DeviceName, $_.Bounds }) -join ';')
   if ((Test-Path $stamp) -and ((Get-Date) - (Get-Item $stamp).LastWriteTime).TotalMinutes -lt 14 -and
@@ -29,7 +29,7 @@ public static class SapporoWin {
   public static extern bool SystemParametersInfo(int action, int param, string value, int flags);
 }
 [StructLayout(LayoutKind.Sequential)] public struct SapporoRect { public int Left, Top, Right, Bottom; }
-// Windows 8 以降の IDesktopWallpaper。画面ごとに別の絵を貼れる。メソッドの並びは shobjidl.h の順のまま
+// Windows 8 以降の IDesktopWallpaper。画面ごとに別の画像を設定できる。メソッドの順序は shobjidl.h の宣言順に合わせる必要がある
 [ComImport, Guid("B92B56A9-8B55-4E14-9A89-0199BBB6F93B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 public interface ISapporoDesktopWallpaper {
   void SetWallpaper([MarshalAs(UnmanagedType.LPWStr)] string monitorID, [MarshalAs(UnmanagedType.LPWStr)] string wallpaper);
@@ -45,7 +45,7 @@ public interface ISapporoDesktopWallpaper {
 [ComImport, Guid("C2CF3110-460E-4fc1-B9D0-8A1C0C9CC4BD")] public class SapporoDesktopWallpaperClass { }
 public static class SapporoWall {
   static ISapporoDesktopWallpaper Get() { return (ISapporoDesktopWallpaper)new SapporoDesktopWallpaperClass(); }
-  // つながっている画面ごとに「左,上,右,下|装置の名前」。外した画面は位置が取れないので入れない
+  // 接続中の画面ごとに「左,上,右,下|デバイスパス」を返す。切断された画面は位置が取得できないため除外する
   public static string[] Monitors() {
     var w = Get(); var list = new List<string>(); uint n = w.GetMonitorDevicePathCount();
     for (uint i = 0; i < n; i++) {
@@ -56,32 +56,32 @@ public static class SapporoWall {
     }
     return list.ToArray();
   }
-  // 4 は「ページ幅に合わせる（Fill）」
+  // 4 は DWPOS_FILL（画面を埋めるように拡大）
   public static void Set(string id, string path) { var w = Get(); w.SetPosition(4); w.SetWallpaper(id, path); }
 }
 '@
   }
   Add-Type -AssemblyName System.Drawing
 
-  # 拡大表示（150% など）の設定に関係なく、画面の本当の画素数で描く
-  # 画面ごとに拡大率が違っても実寸が取れるよう、まず画面ごとの扱いを頼む（古い Windows では全体の扱いで済ませる）
+  # 表示スケール（150% など）に関係なく、実際の画素数で描画する
+  # 画面ごとに拡大率が異なっても実寸を取得できるよう Per-Monitor DPI を要求し、非対応の Windows ではシステム DPI で代用する
   $aware = $false
   try { $aware = [SapporoWin]::SetProcessDpiAwarenessContext([IntPtr]::new(-4)) } catch { }
   if (-not $aware) { [void][SapporoWin]::SetProcessDPIAware() }
 
-  # 画面の一覧。取れなければ主画面だけを一枚として扱い、昔ながらの方法で貼る
+  # 画面の一覧。取得できない場合は主画面のみを対象とし、従来の API で設定する
   $mons = @()
   try {
     foreach ($m in [SapporoWall]::Monitors()) {
       $parts = $m.Split('|', 2); $r = $parts[0].Split(',') | ForEach-Object { [int]$_ }
       $mons += [pscustomobject]@{ L = $r[0]; T = $r[1]; W = $r[2] - $r[0]; H = $r[3] - $r[1]; Id = $parts[1] }
     }
-  } catch { Note ('画面ごとの一覧が取れなかった（{0}）' -f $_.Exception.Message) }
+  } catch { Note ('画面の一覧を取得できませんでした（{0}）' -f $_.Exception.Message) }
   $perMonitor = $mons.Count -ge 1
   if (-not $perMonitor) {
     $mons = @([pscustomobject]@{ L = 0; T = 0; W = [SapporoWin]::GetSystemMetrics(0); H = [SapporoWin]::GetSystemMetrics(1); Id = '' })
   } else {
-    # 画面の位置は Windows が実寸で返すはずだけど、拡大率の扱いが食い違うと小さく返ることがある。全体の大きさと比べて直す
+    # 画面の位置は実寸で返るはずだが、DPI の扱いが食い違うと縮小された値が返ることがあるため、仮想画面全体の大きさと比べて補正する
     $vw = [SapporoWin]::GetSystemMetrics(78)
     $uw = ($mons | ForEach-Object { $_.L + $_.W } | Measure-Object -Maximum).Maximum - ($mons | ForEach-Object { $_.L } | Measure-Object -Minimum).Minimum
     if ($vw -gt 0 -and $uw -gt 0 -and [math]::Abs($vw / $uw - 1) -gt 0.02) {
@@ -91,8 +91,8 @@ public static class SapporoWall {
   }
   foreach ($m in $mons) { if ($m.W -lt 320 -or $m.H -lt 240) { $m.W = 1920; $m.H = 1080 } }
 
-  # 並び全体を囲む一枚に、画面を本当の並びどおりに置く。地平線は主画面（なければいちばん背の高い画面）の上から6割の高さで、
-  # ほかの画面はその高さの線をそのまま通すので、高さや上下の位置が違っても山並みと地平線は継ぎ目でつながる
+  # 全画面を囲む一枚の画像に、各画面を実際の配置どおりに置く。地平線は主画面（なければ最も高さのある画面）の上から6割の位置とし、
+  # 他の画面にも同じ高さの線を通すことで、画面の高さや上下位置が異なっても山並みと地平線が継ぎ目でつながる
   $minL = ($mons | ForEach-Object { $_.L } | Measure-Object -Minimum).Minimum
   $minT = ($mons | ForEach-Object { $_.T } | Measure-Object -Minimum).Minimum
   $maxR = ($mons | ForEach-Object { $_.L + $_.W } | Measure-Object -Maximum).Maximum
@@ -104,13 +104,13 @@ public static class SapporoWall {
   $ar = [string]::Format($inv, '{0:0.####}', $w / $ref.H)
   $hz = [string]::Format($inv, '{0:0.####}', ($ref.T - $minT + 0.6 * $ref.H) / $h)
 
-  # 天気はここで取ってきてページに URL で渡す。ページは読み込み中に描き切らないと写真に間に合わないので、自分では取りに行かない
+  # 天気はここで取得して URL パラメータでページに渡す。ページは読み込み中に描画を終えないとスクリーンショットに間に合わないため、ページ側では取得しない
   $q = 'wall=1&ar=' + $ar + '&hz=' + $hz
   try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     $base = 'https://www.jma.go.jp/bosai/amedas/data/'
     $lt = ([string](Invoke-RestMethod -Uri ($base + 'latest_time.txt') -TimeoutSec 20)).Trim()
-    if ($lt -notmatch '^(\d{4})-(\d{2})-(\d{2})T(\d{2})') { throw "アメダスの時刻が読めない: $lt" }
+    if ($lt -notmatch '^(\d{4})-(\d{2})-(\d{2})T(\d{2})') { throw "アメダスの観測時刻を読み取れませんでした: $lt" }
     $yy = $Matches[1]; $mm = $Matches[2]; $dd = $Matches[3]
     $hh = '{0:D2}' -f ([int]([math]::Floor([int]$Matches[4] / 3)) * 3)
     $js = Invoke-RestMethod -Uri ('{0}point/14163/{1}{2}{3}_{4}.json' -f $base, $yy, $mm, $dd, $hh) -TimeoutSec 20
@@ -127,9 +127,9 @@ public static class SapporoWall {
     $label = '{0}/{1} {2}:{3}' -f [int]$key.Substring(4, 2), [int]$key.Substring(6, 2), $key.Substring(8, 2), $key.Substring(10, 2)
     $pairs = [ordered]@{ lb = $label; t = (V 'temp'); p = (V 'precipitation1h'); s = (V 'sun1h'); w = (V 'wind'); wd = (V 'windDirection'); sn = (V 'snow') }
     foreach ($k in $pairs.Keys) { $q += '&' + $k + '=' + [Uri]::EscapeDataString([string]$pairs[$k]) }
-    Note ('天気：アメダス札幌 {0}  気温 {1}℃  降水 {2}mm/時  日照 {3}時間  積雪 {4}cm' -f $label, $pairs.t, $pairs.p, $pairs.s, $pairs.sn)
+    Note ('天気：アメダス札幌 {0}  気温 {1}℃  降水量 {2}mm/h  日照 {3}時間  積雪 {4}cm' -f $label, $pairs.t, $pairs.p, $pairs.s, $pairs.sn)
   } catch {
-    Note ('アメダスに届かなかったので、晴れとして描く（{0}）' -f $_.Exception.Message)
+    Note ('アメダスのデータを取得できなかったため、晴天として描画します（{0}）' -f $_.Exception.Message)
   }
 
   $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe", "$env:LOCALAPPDATA\Microsoft\Edge\Application\msedge.exe") |
@@ -138,30 +138,30 @@ public static class SapporoWall {
     $ap = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe' -ErrorAction SilentlyContinue
     if ($ap -and $ap.'(default)' -and (Test-Path $ap.'(default)')) { $edge = $ap.'(default)' }
   }
-  if (-not $edge) { throw 'Microsoft Edge が見つからない' }
+  if (-not $edge) { throw 'Microsoft Edge が見つかりませんでした' }
 
   $full = Join-Path $here 'render-full.png'
   if (Test-Path $full) { Remove-Item $full -Force }
   $url = ([Uri](Join-Path $here 'sapporo-window.html')).AbsoluteUri + '?' + $q
-  # いつもの Edge とぶつからないよう、専用のプロファイルで画面なしに開く
+  # 普段使いの Edge と競合しないよう、専用のプロファイルでヘッドレス起動する
   $prof = Join-Path $here 'edge-profile'
   $argLine = @('--headless', '--disable-gpu', '--hide-scrollbars', '--mute-audio', '--no-first-run', '--no-default-browser-check',
     '--disable-extensions', '--disable-sync', '--force-device-scale-factor=1', "--user-data-dir=`"$prof`"",
     "--window-size=$w,$h", "--screenshot=`"$full`"", "`"$url`"") -join ' '
   $p = Start-Process -FilePath $edge -ArgumentList $argLine -PassThru -WindowStyle Hidden
   try { $p.PriorityClass = 'BelowNormal' } catch { }
-  if (-not $p.WaitForExit(120000)) { try { $p.Kill() } catch { }; throw 'Edge が2分たっても描き終わらなかった' }
-  if (-not (Test-Path $full) -or (Get-Item $full).Length -lt 20000) { throw 'Edge が絵を描き出せなかった' }
+  if (-not $p.WaitForExit(120000)) { try { $p.Kill() } catch { }; throw 'Edge の描画が2分以内に終わりませんでした' }
+  if (-not (Test-Path $full) -or (Get-Item $full).Length -lt 20000) { throw 'Edge で画像を出力できませんでした' }
 
-  # 一枚の絵から画面ごとに切り出す。Edge が頼んだ大きさで描けなかったときは、比率で切り出して画面の大きさに合わせる
+  # 一枚の画像から画面ごとに切り出す。Edge の出力サイズが要求と異なる場合は、比率で切り出して画面の大きさに合わせる
   $src = [Drawing.Bitmap]::FromFile($full)
   $made = @()
   try {
-    if ($src.Width -ne $w -or $src.Height -ne $h) { Note ('頼んだ大きさは {0}×{1} だけど、描けた絵は {2}×{3}' -f $w, $h, $src.Width, $src.Height) }
+    if ($src.Width -ne $w -or $src.Height -ne $h) { Note ('要求サイズ {0}×{1} に対し、出力された画像は {2}×{3} でした' -f $w, $h, $src.Width, $src.Height) }
     $sx = $src.Width / $w; $sy = $src.Height / $h
     for ($i = 0; $i -lt $mons.Count; $i++) {
       $m = $mons[$i]
-      # 壁紙に設定中の絵を上書きしないよう、画面ごとに2枚を交互に使う
+      # 壁紙に設定中のファイルを上書きしないよう、画面ごとに2つのファイルを交互に使う
       $a = Join-Path $here ('wall-{0}-a.png' -f $i); $b = Join-Path $here ('wall-{0}-b.png' -f $i)
       $out = $a
       if ((Test-Path $a) -and (-not (Test-Path $b) -or (Get-Item $a).LastWriteTime -gt (Get-Item $b).LastWriteTime)) { $out = $b }
@@ -183,15 +183,15 @@ public static class SapporoWall {
   } else {
     Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name WallpaperStyle -Value '10'
     Set-ItemProperty -Path 'HKCU:\Control Panel\Desktop' -Name TileWallpaper -Value '0'
-    if (-not [SapporoWin]::SystemParametersInfo(0x0014, 0, $made[0], 0x03)) { throw '壁紙を設定できなかった' }
+    if (-not [SapporoWin]::SystemParametersInfo(0x0014, 0, $made[0], 0x03)) { throw '壁紙を設定できませんでした' }
   }
-  # 前の版が残した一枚もの（スパン用）の絵は、もう使わない
+  # スパン表示用の旧形式の画像は使わないため削除する
   foreach ($old in 'wall-a.png', 'wall-b.png') { $f = Join-Path $here $old; if (Test-Path $f) { Remove-Item $f -Force -ErrorAction SilentlyContinue } }
   [IO.File]::WriteAllText($stamp, $sig)
   $desc = ($mons | ForEach-Object { '{0}×{1}@({2},{3})' -f $_.W, $_.H, $_.L, $_.T }) -join '、'
-  Note ('壁紙を描き直した（画面 {0} 枚：{1}{2}）' -f $mons.Count, $desc, $(if ($perMonitor) { '、画面ごとに貼った' } else { '' }))
+  Note ('壁紙を更新しました（画面 {0} 台：{1}{2}）' -f $mons.Count, $desc, $(if ($perMonitor) { '、画面ごとに設定' } else { '' }))
 } catch {
-  Note ('うまくいかなかった：{0}' -f $_.Exception.Message)
+  Note ('エラー：{0}' -f $_.Exception.Message)
   $failed = $true
 } finally {
   if (-not $skipped) { $lines | Set-Content -Path $log -Encoding UTF8 }
