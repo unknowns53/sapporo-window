@@ -1,0 +1,13 @@
+{
+  "name": "sapporo-window",
+  "private": true,
+  "description": "札幌の高い窓から見た夕日の一枚絵。時刻と天気で描き分ける壁紙",
+  "scripts": {
+    "build": "python3 tools/build.py",
+    "preview": "node tools/render-preview.js",
+    "ridge": "node tools/ridge-from-terrain.js"
+  },
+  "devDependencies": {
+    "@napi-rs/canvas": "1.2.1"
+  }
+}

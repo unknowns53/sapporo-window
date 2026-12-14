@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>札幌の夕日の窓 試作</title>
+<meta name="claude:search" content="高い窓から札幌の街と藻岩山から手稲山までの山並みを見下ろす、コードで描いた壁紙用の一枚絵。時刻・季節・天気を切り替えて空と街明かりと雪の見え方を試せる。山の稜線と夕日の沈む位置を並べたパノラマ図と表も載っている。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#141a2e;--band:#0d1122;--ink:#eef0f7;--mute:#aab0c6;--line:#2c3552;--acc:#ff9a4d;--sup:#9d8cc4;--panel:#1b2340}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Zen Kaku Gothic New",system-ui,sans-serif;overflow-x:clip}
+h1{font-size:clamp(30px,5vw,46px);line-height:1.08;margin:0 0 6px;font-weight:700}
+h2{font-size:24px;line-height:1.2;margin:0 0 8px}
+p{margin:0 0 12px;max-width:70ch}
+.wrap{max-width:1240px;margin:0 auto;padding:0 18px}
+header{background:var(--band);padding:28px 0 18px}
+header p{color:var(--mute)}
+.stage{background:var(--band);padding-bottom:22px}
+#win{position:relative;aspect-ratio:16/9;width:100%;border-radius:6px;overflow:hidden;background:#000}
+#win.dual{aspect-ratio:32/9}
+#win canvas{position:absolute;inset:0;width:100%;height:100%}
+.read{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:10px;color:var(--mute);font-size:14px}
+.read b{color:var(--ink);font-weight:500}
+.ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:14px 22px;padding:20px 0}
+.ctl label,.ctl .lb{display:block;font-size:14px;color:var(--mute);margin-bottom:6px}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button,#now{font:inherit;font-size:15px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:0 14px;min-height:44px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#1a1020;font-weight:700}
+button:focus-visible,input:focus-visible{outline:3px solid var(--sup);outline-offset:2px}
+input[type=range]{width:100%;height:44px;accent-color:var(--acc)}
+.tline{display:flex;gap:10px;align-items:center}
+.chk{display:flex;gap:18px;flex-wrap:wrap;align-items:center;min-height:44px}
+.chk label{display:flex;gap:8px;align-items:center;margin:0;color:var(--ink);font-size:15px}
+.chk input{width:20px;height:20px;accent-color:var(--acc)}
+.st{font-size:14px;color:var(--mute);margin:2px 0}
+.st.warn{color:var(--acc)}
+section{padding:34px 0;border-top:1px solid var(--line)}
+.pan{margin:14px 0 22px}
+.pan h3{font-size:17px;margin:0 0 4px;font-weight:500}
+.pan h3 span{color:var(--mute);font-weight:400;font-size:14px}
+svg.p{display:block;width:100%;background:linear-gradient(#1a2447,#3a3358 70%,#5b3f52);border-radius:6px}
+svg .ridge{fill:#0b0f1e}
+svg .winr{fill:rgba(255,255,255,.06)}
+svg .zero{stroke:rgba(255,255,255,.25);stroke-dasharray:3 5}
+svg .tick{fill:#aab0c6;font-size:12px;text-anchor:middle}
+svg .tk{stroke:#aab0c6}
+svg .mk{stroke:#eef0f7}
+svg .mkt{fill:#eef0f7;font-size:13px;text-anchor:middle}
+svg .trk{fill:none;stroke:#ffb27a;stroke-width:1.5;stroke-dasharray:2 4}
+svg .sun{fill:#ff9a4d;stroke:#ffe1c2;stroke-width:1.5}
+svg .snt{fill:#ffcfa6;font-size:12px;text-anchor:middle}
+.leg{font-size:14px;color:var(--mute)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:500;color:var(--mute)}
+td b{color:var(--acc);font-weight:700}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:20px 34px}
+.two ul{margin:0;padding-left:1.2em}
+.two li{margin-bottom:6px}
+footer{padding:26px 0 40px;color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
+footer a{color:var(--ink)}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+html.wall body>*:not(.stage){display:none}html.wall .stage{padding:0}html.wall .wrap{max-width:none;padding:0}html.wall .read{display:none}html.wall #win{position:fixed;inset:0;width:100vw;height:100vh;aspect-ratio:auto;border-radius:0}
+</style><script>if(/[?&]wall(=|&|$)/.test(location.search))document.documentElement.classList.add('wall')</script><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
+<body>
+<header><div class="wrap">
+<h1>札幌の夕日の窓</h1>
+<p>創成川イーストの高いところから、藻岩山から手稲山までを見下ろす窓の一枚絵。空と、山並み・街の背景と、霞と、降るものを別々の層でコードから描いていて、時刻と天気で全部が変わる。</p>
+</div></header>
+<div class="stage"><div class="wrap">
+<div id="win"><canvas id="sky"></canvas><canvas id="mtn"></canvas><canvas id="veil"></canvas><canvas id="wx"></canvas><canvas id="guide"></canvas></div>
+<div class="read"><span id="clock"></span><span id="wxline"></span><span id="compline"></span></div>
+</div></div>
+<div class="wrap">
+<div class="ctl">
+<div><span class="lb">構図の当たり</span><div class="seg" id="cSeg"><button data-v="32" aria-pressed="false">街を広く</button><button data-v="45" aria-pressed="false">半分ずつ</button><button data-v="60" aria-pressed="true">空を広く</button></div></div>
+<div><span class="lb">日付</span><div class="seg" id="dSeg"><button data-v="today" aria-pressed="true">今日</button><button data-v="winter" aria-pressed="false">冬至</button><button data-v="equinox" aria-pressed="false">春分</button><button data-v="summer" aria-pressed="false">夏至</button></div></div>
+<div><label for="tm">時刻</label><div class="tline"><input id="tm" type="range" min="0" max="1439" step="5"><button id="now">今</button></div></div>
+<div><span class="lb">天気</span><div class="seg" id="wSeg"><button data-v="amedas" aria-pressed="true">アメダス</button><button data-v="clear" aria-pressed="false">晴れ</button><button data-v="cloudy" aria-pressed="false">くもり</button><button data-v="snow" aria-pressed="false">雪</button><button data-v="blizzard" aria-pressed="false">吹雪</button><button data-v="rain" aria-pressed="false">雨</button></div></div>
+<div><span class="lb">積雪</span><div class="seg" id="sSeg"><button data-v="auto" aria-pressed="true">自動</button><button data-v="0" aria-pressed="false">なし</button><button data-v="3" aria-pressed="false">うっすら</button><button data-v="15" aria-pressed="false">少し</button><button data-v="45" aria-pressed="false">多い</button><button data-v="100" aria-pressed="false">どっさり</button></div></div>
+<div><span class="lb">表示</span><div class="chk"><label><input type="checkbox" id="anim">動かす</label><label><input type="checkbox" id="gd">構図の線</label><label><input type="checkbox" id="dual">二画面の横長</label></div></div>
+<div><label for="ex">山の高さの強調 <span id="exv">1.5</span> 倍</label><input id="ex" type="range" min="1" max="4" step="0.1" value="1.5"></div>
+<div><label for="eye">目の高さ（地面から）<span id="eyev">100</span> m</label><input id="eye" type="range" min="20" max="200" step="5" value="100"></div>
+<div><label for="hzr">地平線の位置（画面の上から）</label><input id="hzr" type="range" min="25" max="65" step="1" value="60"></div>
+</div>
+<p class="st" id="demst">稜線：AWS の地形タイルの標高から先に計算しておいた稜線で描いているよ。国土地理院の標高タイルを読み込み中</p>
+<p class="st" id="amst">天気：アメダス札幌を読み込み中</p>
+<p class="st">街は札幌の碁盤の目・大通公園・創成川・都心の高さの山を真似て描いたもので、一つ一つの建物は実在の配置ではない。JR タワーだけ、だいたいの方角と高さに置いている。テレビ塔は入れていない。</p>
+</div>
+
+<section><div class="wrap">
+<h2>B 創成川イーストからの稜線と夕日</h2>
+<p>藻岩山から手稲山までの稜線を、横を方位、縦を見上げる角度にして並べた。明るい帯が窓に入れる範囲、点線が冬至・春分・夏至の夕方の太陽の通り道、丸が太陽が稜線に隠れるところ。縦は約 <span id="exg">3</span> 倍に強調している。</p>
+<div class="pan"><h3>B 創成川イースト <span>藻岩山 219°・手稲山 277°・都心 266°</span></h3><svg class="p" id="panB" role="img" aria-label="B 創成川イーストからの稜線と夕日の位置"></svg></div>
+<table class="stack" id="tbl"></table>
+<p class="leg" style="margin-top:10px">隠れる時刻は地形だけで計算した値。手前のビルは入っていないので、実際はもう少し早く隠れることがある。目の高さは上のスライダーの値。</p>
+</div></section>
+
+<section><div class="wrap two">
+<div><h2>構図の当たり</h2>
+<p>窓の横幅は藻岩山の少し左から夏至の夕日（304°）までの約 95° に固定してあって、地平線の高さだけで空と街の割合が決まる。線は、地平線・1.5 km・0.5 km の位置。どの当たりでも、遠くの街と中景（都心のビル群）は合わせて画面の約 2 割で変わらず、増減するのは空と足元の屋根になる。</p>
+<ul>
+<li>街を広く：地平線を上から 32%。増えるのは足元の屋根で、画面の半分近くになる。夜の街明かりと屋根の雪がよく効く</li>
+<li>半分ずつ：地平線を 45%。山並みと夕日の空、都心のビル群が同じくらいの重さで並ぶ</li>
+<li>空を広く（選んだ当たり）：地平線を 60%。夕焼けと雲が主役で、足元の屋根は 2 割ほどに減る。降る雪は空を背景にいちばん見えやすい</li>
+</ul></div>
+<div><h2>層の分け方</h2>
+<ul>
+<li>空：太陽の高さと雲の量で色・雲・星が決まる。毎回描き直す</li>
+<li>背景：山並みと街と地面をまとめた一枚。稜線は標高から引いていて、遠いほど空の色に溶ける。日が沈むと窓と街灯が灯り、雪の日は屋根と公園が白くなる。描くのに 0.5 秒ほどかかるので、太陽が 0.5° 動くか天気が変わったときだけ描き直す</li>
+<li>霞：降水が強いほど遠くが白く消える</li>
+<li>降るもの：雪と雨。ここだけが毎フレーム動く</li>
+</ul></div>
+<div><h2>一枚絵と動く絵</h2>
+<p>一枚絵から始めるので、開いたときは止めた一枚で描いている。「動かす」を入れると、降るもの一層だけが動く。止めた絵は 15 分〜1 時間ごとに描き直せば足りて、動く絵は降るもの一層だけを動かし続けることになる。地平線や構図の線を見たいときは「構図の線」を入れてね。</p></div>
+</div></section>
+
+<footer><div class="wrap">
+数値の出どころ：稜線は国土地理院の標高タイル（dem_png、ズーム 12）から、地球の丸みと屈折（係数 0.13）を入れて計算。タイルに届かないときは、AWS Terrain Tiles（Terrarium 形式、ズーム 12）の標高から同じ方法で先に計算しておいた稜線を使う。太陽の位置は NOAA の式。天気は気象庁アメダス札幌（地点 14163）。山と都心の座標は OpenStreetMap。近くの建物は不動産サイトの掲載で、眺めは確かめていない。
+</div></footer>
+<script>
+{
+/*PAINT*/
+/*CORE*/
+/*RIDGE*/
+/*UI*/
+}
+</script>
+</body>
+</html>

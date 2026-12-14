@@ -1,0 +1,7 @@
+# Windows の PowerShell とバッチは CRLF で配る。.ps1 は UTF-8 BOM 付き（BOM なしだと Windows PowerShell 5.1 が日本語を読み違える）
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.js text eol=lf
+*.html text eol=lf
+*.py text eol=lf
+*.png binary
