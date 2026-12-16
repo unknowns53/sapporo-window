@@ -43,13 +43,21 @@ const PRESETS = {
 };
 // 積雪深が読めないときに使う、その月のふつうの深さ(cm)
 const usualDepth = m => ({ 12: 20, 1: 55, 2: 75, 3: 40 })[m] ?? 0;
-function weather(sunEl) {
+// アメダス札幌には雲量がないので、日照時間で代わりにする。1時間の値だけだと雲が通るたびに晴れと曇りが入れ替わるため、
+// 重ならない直近3時間の平均をとる。太陽が低い時間は晴れていても日照が0になるので平均に入れず、入る時間がなければ null
+function sunAverage(a) {
+  const el = ms => sunPos(ms, VIEWS.B.lat, VIEWS.B.lon).el;
+  const hrs = (a.sunHours || []).filter(h => h.v != null && el(h.ms - 3600000) > 3 && el(h.ms) > 3);
+  return hrs.length ? hrs.reduce((t, h) => t + h.v, 0) / hrs.length : null;
+}
+function weather() {
   let w;
   if (state.wx === 'amedas' && amedas) {
     const p = amedas.precip1h ?? 0;
     const kind = p > 0 ? ((amedas.temp ?? 0) <= 1.5 ? 'snow' : 'rain') : 'none';
+    const sun3 = sunAverage(amedas);
     let cloud = p > 0 ? 0.95 : 0.45;
-    if (sunEl > 3 && amedas.sun1h != null && p === 0) cloud = clamp(1 - amedas.sun1h, 0.05, 0.95);
+    if (p === 0 && sun3 != null) cloud = clamp(1 - sun3, 0.05, 0.95);
     let windX = 0;
     if (amedas.wind != null && amedas.windDir) {
       const toward = amedas.windDir * 22.5 + 180;
@@ -162,7 +170,7 @@ function loop(t) { drawWx(t); if (state.animate) requestAnimationFrame(loop); }
 function render(opt = {}) {
   if (!W) return;
   const f = frameGeom(), v = VIEWS[state.view];
-  const sun = sunPos(nowMs(), v.lat, v.lon), w = weather(sun.el);
+  const sun = sunPos(nowMs(), v.lat, v.lon), w = weather();
   const s = paintInput(sun, w, f), sc = s.pal;
   clearTimeout(bgTimer);
   if (opt.quick) bgTimer = setTimeout(() => { paintSkyLayer(s); paintBgLayer(s); }, 180);
@@ -211,8 +219,8 @@ function drawGuide(f) {
 function wxText(w) {
   if (state.wx === 'amedas') {
     if (!amedas) return 'アメダスはまだ読めていないので、晴れとして描いてるよ';
-    const a = amedas;
-    const parts = [`アメダス札幌 ${a.label}`, a.temp != null ? `気温 ${a.temp}℃` : '', a.precip1h != null ? `降水 ${a.precip1h}mm/時` : '', a.sun1h != null ? `日照 ${a.sun1h}時間` : '', a.wind != null ? `風 ${a.wind}m/s` : '', a.snow != null ? `積雪 ${a.snow}cm` : ''];
+    const a = amedas, sun3 = sunAverage(a);
+    const parts = [`アメダス札幌 ${a.label}`, a.temp != null ? `気温 ${a.temp}℃` : '', a.precip1h != null ? `降水 ${a.precip1h}mm/時` : '', a.sun1h != null ? `日照 ${a.sun1h}時間` : '', sun3 != null ? `日照の3時間平均 ${sun3.toFixed(2)}時間` : '', a.wind != null ? `風 ${a.wind}m/s` : '', a.snow != null ? `積雪 ${a.snow}cm` : ''];
     if (state.snowDepth !== null) parts.push(`雪は手動で ${w.snowDepth}cm`);
     else if (a.snow == null && w.snowDepth) parts.push(`積雪は読めないので ${w.snowDepth}cm とみて描いてるよ`);
     return parts.filter(Boolean).join('・');
@@ -309,16 +317,28 @@ function computeHorizons() {
   for (const k of ['B']) hz[k] = horizon(dem, VIEWS[k], state.eye, { azMin: HZ_A0, azMax: HZ_A1, step: 0.25, dMax: HZ_D });
   drawPanorama('B'); fillTable(); render();
 }
+// アメダスの時刻の見出し（YYYYMMDDHHMM…、日本時間）→ UTC ミリ秒
+const keyMs = k => jst(+k.slice(0, 4), +k.slice(4, 6), +k.slice(6, 8), +k.slice(8, 10) * 60 + +k.slice(10, 12));
+// 最新の時刻から1時間ずつさかのぼった3つの1時間日照
+const sunHoursFrom = (lastMs, vals) => vals.map((v, i) => ({ ms: lastMs - i * 3600000, v }));
 async function loadAmedas() {
   const lt = (await (await fetch(JMA + 'latest_time.txt')).text()).trim();
   const m = lt.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
   if (!m) throw new Error('time');
-  const hh = String(Math.floor(+m[4] / 3) * 3).padStart(2, '0');
-  const js = await (await fetch(`${JMA}point/${STATION}/${m[1]}${m[2]}${m[3]}_${hh}.json`)).json();
-  const keys = Object.keys(js).sort(), last = js[keys[keys.length - 1]];
-  const val = f => (last[f] && last[f][0] != null && typeof last[f][0] === 'number') ? last[f][0] : null;
-  const key = keys[keys.length - 1];
-  amedas = { label: `${+key.slice(4, 6)}/${+key.slice(6, 8)} ${key.slice(8, 10)}:${key.slice(10, 12)}`, temp: val('temp'), precip1h: val('precipitation1h'), sun1h: val('sun1h'), wind: val('wind'), windDir: val('windDirection'), snow: val('snow') };
+  // ファイルは3時間ごとに区切られていて、2時間前の日照は一つ前のファイルにあることがあるので、それも読む
+  const p2 = n => String(n).padStart(2, '0');
+  const blk = Date.UTC(+m[1], +m[2] - 1, +m[3], Math.floor(+m[4] / 3) * 3);
+  const file = t => { const d = new Date(t); return `${JMA}point/${STATION}/${d.getUTCFullYear()}${p2(d.getUTCMonth() + 1)}${p2(d.getUTCDate())}_${p2(d.getUTCHours())}.json`; };
+  const [prev, cur] = await Promise.all([
+    fetch(file(blk - 3 * 3600000)).then(r => r.ok ? r.json() : {}).catch(() => ({})),
+    fetch(file(blk)).then(r => r.json()),
+  ]);
+  const js = { ...prev, ...cur };
+  const keys = Object.keys(js).sort(), key = keys[keys.length - 1], last = js[key];
+  const val = (e, f) => (e && e[f] && typeof e[f][0] === 'number') ? e[f][0] : null;
+  const byMs = new Map(keys.map(k => [keyMs(k), js[k]])), lastMs = keyMs(key);
+  amedas = { label: `${+key.slice(4, 6)}/${+key.slice(6, 8)} ${key.slice(8, 10)}:${key.slice(10, 12)}`, temp: val(last, 'temp'), precip1h: val(last, 'precipitation1h'), sun1h: val(last, 'sun1h'), wind: val(last, 'wind'), windDir: val(last, 'windDirection'), snow: val(last, 'snow'),
+    sunHours: sunHoursFrom(lastMs, [0, 1, 2].map(i => val(byMs.get(lastMs - i * 3600000), 'sun1h'))) };
   $('amst').textContent = `天気：アメダス札幌（${STATION}）${amedas.label} の値`;
   render();
 }
@@ -362,7 +382,11 @@ $('eye').addEventListener('input', e => { state.eye = +e.target.value; $('eyev')
 const QS = new URLSearchParams(location.search);
 if (QS.has('wall')) {
   const num = k => { const v = QS.get(k); return v === null || v === '' || !isFinite(+v) ? null : +v; };
-  if (QS.has('lb')) amedas = { label: QS.get('lb'), temp: num('t'), precip1h: num('p'), sun1h: num('s'), wind: num('w'), windDir: num('wd'), snow: num('sn') };
+  if (QS.has('lb')) {
+    const ot = QS.get('ot') || '';
+    amedas = { label: QS.get('lb'), temp: num('t'), precip1h: num('p'), sun1h: num('s'), wind: num('w'), windDir: num('wd'), snow: num('sn'),
+      sunHours: /^\d{12}$/.test(ot) ? sunHoursFrom(keyMs(ot), [num('s'), num('s2'), num('s3')]) : [] };
+  }
   if (PRESETS[QS.get('wx')]) state.wx = QS.get('wx');
   const ar = num('ar'), hzq = num('hz');
   if (ar > 0.5 && ar < 10) wallAR = ar;

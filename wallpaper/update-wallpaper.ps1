@@ -111,13 +111,22 @@ public static class SapporoWall {
     $base = 'https://www.jma.go.jp/bosai/amedas/data/'
     $lt = ([string](Invoke-RestMethod -Uri ($base + 'latest_time.txt') -TimeoutSec 20)).Trim()
     if ($lt -notmatch '^(\d{4})-(\d{2})-(\d{2})T(\d{2})') { throw "アメダスの観測時刻を読み取れませんでした: $lt" }
-    $yy = $Matches[1]; $mm = $Matches[2]; $dd = $Matches[3]
-    $hh = '{0:D2}' -f ([int]([math]::Floor([int]$Matches[4] / 3)) * 3)
-    $js = Invoke-RestMethod -Uri ('{0}point/14163/{1}{2}{3}_{4}.json' -f $base, $yy, $mm, $dd, $hh) -TimeoutSec 20
-    $key = $js.PSObject.Properties.Name | Sort-Object | Select-Object -Last 1
-    $last = $js.$key
-    function V([string]$f) {
-      $v = $last.$f
+    $blk = [datetime]::new([int]$Matches[1], [int]$Matches[2], [int]$Matches[3], [int]([math]::Floor([int]$Matches[4] / 3)) * 3, 0, 0)
+    # ファイルは3時間ごとに区切られており、雲の量に使う2時間前の日照は一つ前のファイルにあることがあるため、それも読む。
+    # 一つ前のファイルが読めなくても、最新のファイルだけで続ける
+    $obs = @{}
+    foreach ($b in @($blk.AddHours(-3), $blk)) {
+      try {
+        $js = Invoke-RestMethod -Uri ('{0}point/14163/{1}.json' -f $base, $b.ToString('yyyyMMdd_HH', $inv)) -TimeoutSec 20
+        foreach ($pr in $js.PSObject.Properties) { $obs[$pr.Name] = $pr.Value }
+      } catch { if ($b -eq $blk) { throw } }
+    }
+    $key = $obs.Keys | Sort-Object | Select-Object -Last 1
+    $last = $obs[$key]
+    $kt = [datetime]::ParseExact($key.Substring(0, 12), 'yyyyMMddHHmm', $inv)
+    function V([string]$f, $e = $last) {
+      if ($null -eq $e) { return '' }
+      $v = $e.$f
       if ($null -ne $v -and @($v).Count -ge 1) {
         $x = @($v)[0]
         if ($x -is [ValueType] -and -not ($x -is [bool])) { return [string]::Format($inv, '{0}', $x) }
@@ -125,9 +134,12 @@ public static class SapporoWall {
       return ''
     }
     $label = '{0}/{1} {2}:{3}' -f [int]$key.Substring(4, 2), [int]$key.Substring(6, 2), $key.Substring(8, 2), $key.Substring(10, 2)
-    $pairs = [ordered]@{ lb = $label; t = (V 'temp'); p = (V 'precipitation1h'); s = (V 'sun1h'); w = (V 'wind'); wd = (V 'windDirection'); sn = (V 'snow') }
+    # s・s2・s3 は最新の時刻・1時間前・2時間前の1時間日照。ページが3時間の平均から雲の量を決める
+    $ago = { param($n) $obs[$kt.AddHours(-$n).ToString('yyyyMMddHHmm', $inv) + $key.Substring(12)] }
+    $pairs = [ordered]@{ lb = $label; ot = $key.Substring(0, 12); t = (V 'temp'); p = (V 'precipitation1h'); s = (V 'sun1h'); s2 = (V 'sun1h' (& $ago 1)); s3 = (V 'sun1h' (& $ago 2))
+      w = (V 'wind'); wd = (V 'windDirection'); sn = (V 'snow') }
     foreach ($k in $pairs.Keys) { $q += '&' + $k + '=' + [Uri]::EscapeDataString([string]$pairs[$k]) }
-    Note ('天気：アメダス札幌 {0}  気温 {1}℃  降水量 {2}mm/h  日照 {3}時間  積雪 {4}cm' -f $label, $pairs.t, $pairs.p, $pairs.s, $pairs.sn)
+    Note ('天気：アメダス札幌 {0}  気温 {1}℃  降水量 {2}mm/h  日照 {3}時間（1時間前 {4}、2時間前 {5}）  積雪 {6}cm' -f $label, $pairs.t, $pairs.p, $pairs.s, $pairs.s2, $pairs.s3, $pairs.sn)
   } catch {
     Note ('アメダスのデータを取得できなかったため、晴天として描画します（{0}）' -f $_.Exception.Message)
   }
