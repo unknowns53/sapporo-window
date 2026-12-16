@@ -77,17 +77,13 @@ function sizeLayers() {
   W = box.width; H = box.height;
   for (const c of layers) { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); c.getContext('2d').setTransform(DPR, 0, 0, DPR, 0, 0); }
 }
-// 二画面にまたがる横長の画面では、絵の縮尺を一画面のときに近く保ったまま、見える範囲を左（南の山並み）へ広げる。
-// 右端は夏至の夕日の少し先で止める。そこから北は石狩平野で、平らな地平線しかない
-// 壁紙で画面が何枚か並ぶときは、上下にずれた余白を除いた並びの縦横比を PC 側から受け取る
-let wallAR = 0;
-function spanDeg(g) {
-  const base = g.azR - g.azL, r = (wallAR || W / H) / (16 / 9);
-  return r <= 1.02 ? base : Math.min(175, base + (r - 1) * 65);
-}
+// 見える範囲の決め方は core.js の viewSpan。壁紙で画面が何枚か並ぶときは、並び全体の幅を基準の画面の高さで割った値を PC 側から受け取る
+let wallAR = 0, setKey = '', setAz = 0;
 function frameGeom() {
-  const g = geo[state.view], A = spanDeg(g), azL = g.azR - A, ppd = W / A;
-  return { g, azL, azR: g.azR, ppd, y0: H * state.hzRatio, x: az => (az - azL) * ppd };
+  const g = geo[state.view], d = state.date, key = `${state.view}|${d.y}-${d.m}-${d.d}`;
+  if (key !== setKey) { const st = sunset(d.y, d.m, d.d, VIEWS[state.view]); setAz = st ? st.az : 271; setKey = key; }
+  const { azL, azR } = viewSpan(g, wallAR || W / H, setAz), ppd = W / (azR - azL);
+  return { g, azL, azR, ppd, y0: H * state.hzRatio, x: az => (az - azL) * ppd };
 }
 function nowMs() { return jst(state.date.y, state.date.m, state.date.d, state.min); }
 

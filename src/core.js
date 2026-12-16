@@ -177,6 +177,18 @@ function ridgeFromSamples(r, eyeAboveGround) {
   return profileOf(az, ang, r.dist, r.elev, r.step, r.azMin, r.ground, eye);
 }
 
+// 絵の横幅に入れる方角の範囲。base は 16:9 の一画面で見せる範囲、ar は絵の幅を高さ（壁紙では基準の画面の高さ）で割った値、
+// sunsetAz はその日の日の入りの方角
+function viewSpan(base, ar, sunsetAz) {
+  const w = base.azR - base.azL, r = ar / (16 / 9);
+  // 16:9 より横長なら、縮尺を一画面に近く保ったまま左（南の山並み）へ広げる。
+  // 右端は夏至の夕日の少し先で止める。そこから北は石狩平野で、平らな地平線しかない
+  if (r >= 0.98) { const A = r <= 1.02 ? w : Math.min(175, w + (r - 1) * 65); return { azL: base.azR - A, azR: base.azR }; }
+  // 幅の狭い画面（縦置き・4:3 など）は、縦に見える角度を一画面と同じにして、一画面の範囲からその日の夕日の方角を真ん中に含むところを切り出す
+  const A = w * r, azR = Math.min(base.azR, Math.max(base.azL + A, sunsetAz + A / 2));
+  return { azL: azR - A, azR };
+}
+
 // 季節の目印の日
 const SEASONS = [
   { key: 'winter', name: '冬至', y: 2026, m: 12, d: 22 },
@@ -184,4 +196,4 @@ const SEASONS = [
   { key: 'summer', name: '夏至', y: 2027, m: 6, d: 21 },
 ];
 
-if (typeof module !== 'undefined') module.exports = { ridgeFromSamples, profileOf, VIEWS, MARKS, inverse, destination, sunPos, jst, sunset, sunHide, decodeDemPng, tilesFor, makeDem, horizon, SEASONS, fmtMin, lonToX, latToY };
+if (typeof module !== 'undefined') module.exports = { ridgeFromSamples, profileOf, viewSpan, VIEWS, MARKS, inverse, destination, sunPos, jst, sunset, sunHide, decodeDemPng, tilesFor, makeDem, horizon, SEASONS, fmtMin, lonToX, latToY };
