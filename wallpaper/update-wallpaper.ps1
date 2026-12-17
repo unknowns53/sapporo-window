@@ -1,5 +1,6 @@
 ﻿# 札幌の夕日の窓：現在の天気に合わせた絵を描画して壁紙に設定する。タスク スケジューラから5分ごとに呼ばれ、
-# 画面構成が変わったとき、または前回の描画から14分以上たったときだけ再描画する
+# 画面構成が変わったとき、または前回の描画から14分以上たったときだけ再描画する。
+# ただしキーボードとマウスの操作が3分以上ないあいだは再描画しない
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $log = Join-Path $here 'last-run.log'
@@ -15,6 +16,30 @@ try {
   $sig = (([Windows.Forms.Screen]::AllScreens | ForEach-Object { '{0}:{1}' -f $_.DeviceName, $_.Bounds }) -join ';')
   if ((Test-Path $stamp) -and ((Get-Date) - (Get-Item $stamp).LastWriteTime).TotalMinutes -lt 14 -and
       ([IO.File]::ReadAllText($stamp).Trim() -eq $sig)) { $skipped = $true; return }
+
+  # 無操作のあいだは何もしない（ログも書かない）。モニタが省電力で消えると Windows から見える画面構成が変わり、
+  # そこで壁紙を設定し直すとモニタが復帰して自動の画面オフが効かなくなるため。操作が戻れば次の確認で再描画される。
+  # 描画記録がないとき（インストール直後の試験実行と初回）は、無操作でも描画する
+  if (Test-Path $stamp) {
+    if (-not ('SapporoIdle' -as [type])) {
+      Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class SapporoIdle {
+  [StructLayout(LayoutKind.Sequential)] struct LastInputInfo { public uint cbSize; public uint dwTime; }
+  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInputInfo info);
+  // このセッションで最後にキーボードかマウスが操作されてからのミリ秒。取得できなければ 0。
+  // dwTime は GetTickCount と同じ 32 ビットの値なので、符号なしの引き算にすると約49.7日ごとの桁あふれをまたいでも正しい差になる
+  public static uint Milliseconds() {
+    var li = new LastInputInfo(); li.cbSize = (uint)Marshal.SizeOf(typeof(LastInputInfo));
+    if (!GetLastInputInfo(ref li)) return 0;
+    return unchecked((uint)Environment.TickCount - li.dwTime);
+  }
+}
+'@
+    }
+    if ([SapporoIdle]::Milliseconds() -ge 180000) { $skipped = $true; return }
+  }
 
   if (-not ('SapporoWin' -as [type])) {
     Add-Type -TypeDefinition @'
