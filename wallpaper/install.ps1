@@ -8,6 +8,30 @@ $log = Join-Path $dest 'last-run.log'
 $stamp = Join-Path $dest 'last-render.txt'
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 
+# 配布用の zip にはできあがったページが入っている。リポジトリの wallpaper フォルダから実行したときは、
+# 隣の src の部品をここで一枚に組み立てる（tools/build.py と同じ手順）。Python やビルドなしでブランチの版を試せるようにするため
+function Install-Page {
+  $built = Join-Path $src 'sapporo-window.html'
+  $parts = Join-Path (Split-Path -Parent $src) 'src'
+  $out = Join-Path $dest 'sapporo-window.html'
+  if (Test-Path $built) { Copy-Item -Path $built -Destination $dest -Force; return }
+  if (-not (Test-Path (Join-Path $parts 'page.html'))) {
+    throw 'sapporo-window.html が見つかりません。配布用の zip を展開したフォルダか、リポジトリの wallpaper フォルダから実行してください'
+  }
+  $utf8 = New-Object System.Text.UTF8Encoding($false)
+  $page = [IO.File]::ReadAllText((Join-Path $parts 'page.html'), $utf8).Replace("`r`n", "`n")
+  $marks = [ordered]@{ '/*PAINT*/' = 'paint.js'; '/*CORE*/' = 'core.js'; '/*RIDGE*/' = 'ridge0.js'; '/*UI*/' = 'ui.js' }
+  foreach ($mark in $marks.Keys) {
+    $text = [IO.File]::ReadAllText((Join-Path $parts $marks[$mark]), $utf8).Replace("`r`n", "`n")
+    # 部品はそのまま <script> の中に入るので、閉じタグが混じるとページが壊れる
+    if ($text.IndexOf('</script', [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw ('{0} に </script が含まれています' -f $marks[$mark]) }
+    if ([regex]::Matches($page, [regex]::Escape($mark)).Count -ne 1) { throw ('page.html に {0} がちょうど1か所ありません' -f $mark) }
+    $page = $page.Replace($mark, $text)
+  }
+  [IO.File]::WriteAllText($out, $page, $utf8)
+  Write-Host 'src の部品からページを組み立てました。'
+}
+
 function Register-Wallpaper([bool]$silent) {
   $psArgs = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`""
   # conhost の --headless 経由で起動すると、実行のたびにコンソール画面が一瞬表示されるのを防げる
@@ -48,7 +72,8 @@ try {
   Write-Host ''
   Write-Host '札幌の夕日の窓をインストールします。'
   New-Item -ItemType Directory -Force -Path $dest | Out-Null
-  foreach ($f in 'sapporo-window.html', 'update-wallpaper.ps1') { Copy-Item -Path (Join-Path $src $f) -Destination $dest -Force }
+  Install-Page
+  Copy-Item -Path (Join-Path $src 'update-wallpaper.ps1') -Destination $dest -Force
   Get-ChildItem -Path $dest -File | Unblock-File
   Write-Host ('インストール先：{0}' -f $dest)
 
